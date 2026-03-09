@@ -14,24 +14,26 @@ show_help() {
   cat << EOF
 FLAC to ALAC Converter v${VERSION}
 
-Конвертирует FLAC файлы в ALAC (Apple Lossless) с сохранением метаданных,
-обложек и структуры папок.
+Converts FLAC files to ALAC (Apple Lossless) with metadata, artwork,
+and folder structure preservation.
 
-ИСПОЛЬЗОВАНИЕ:
+USAGE:
     flac-to-alac -s <source> -o <output>
     flac-to-alac --input <source> --output <output>
+    flac-to-alac <input.flac> <output.m4a>
 
-ОПЦИИ:
-    -s, --input <dir>     Исходная папка с FLAC файлами
-    -o, --output <dir>    Выходная папка для ALAC файлов
-    -h, --help            Показать эту справку
-    -v, --version         Показать версию
+OPTIONS:
+    -s, --input <path>    Source directory or file with FLAC files
+    -o, --output <path>   Output directory or file for ALAC files
+    -h, --help            Show this help message
+    -v, --version         Show version
 
-ПРИМЕРЫ:
+EXAMPLES:
     flac-to-alac -s ~/Music/FLAC -o ~/Music/ALAC
     flac-to-alac --input ./source --output ./converted
+    flac-to-alac song.flac song.m4a
 
-ТРЕБОВАНИЯ:
+REQUIREMENTS:
     - ffmpeg (brew install ffmpeg)
     - python3
 EOF
@@ -41,65 +43,121 @@ show_version() {
   printf "flac-to-alac version %s\n" "$VERSION"
 }
 
-SOURCE_DIR=""
-OUTPUT_DIR=""
+SOURCE_PATH=""
+OUTPUT_PATH=""
+SINGLE_FILE_MODE=false
 
-while [[ $# -gt 0 ]]; do
-  case $1 in
-    -h|--help)
-      show_help
-      exit 0
-      ;;
-    -v|--version)
-      show_version
-      exit 0
-      ;;
-    -s|--input)
-      SOURCE_DIR="$2"
-      shift 2
-      ;;
-    -o|--output)
-      OUTPUT_DIR="$2"
-      shift 2
-      ;;
-    *)
-      printf "%bНеверный аргумент: %s%b\n" "$RED" "$1" "$NC"
-      printf "Используйте %b--help%b для справки\n" "$YELLOW" "$NC"
-      exit 1
-      ;;
-  esac
-done
+if [[ $# -eq 2 ]] && [[ "$1" != -* ]] && [[ "$2" != -* ]]; then
+  SINGLE_FILE_MODE=true
+  SOURCE_PATH="$1"
+  OUTPUT_PATH="$2"
+else
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      -h|--help)
+        show_help
+        exit 0
+        ;;
+      -v|--version)
+        show_version
+        exit 0
+        ;;
+      -s|--input)
+        SOURCE_PATH="$2"
+        shift 2
+        ;;
+      -o|--output)
+        OUTPUT_PATH="$2"
+        shift 2
+        ;;
+      *)
+        printf "%bInvalid argument: %s%b\n" "$RED" "$1" "$NC"
+        printf "Use %b--help%b for usage information\n" "$YELLOW" "$NC"
+        exit 1
+        ;;
+    esac
+  done
+fi
 
-if [ -z "$SOURCE_DIR" ] || [ -z "$OUTPUT_DIR" ]; then
-  printf "%bОшибка: укажите исходную и выходную папки%b\n" "$RED" "$NC"
-  printf "Использование: %bflac-to-alac -s <source_dir> -o <output_dir>%b\n" "$YELLOW" "$NC"
-  printf "Используйте %b--help%b для справки\n" "$YELLOW" "$NC"
+if [ -z "$SOURCE_PATH" ] || [ -z "$OUTPUT_PATH" ]; then
+  printf "%bError: specify source and output paths%b\n" "$RED" "$NC"
+  printf "Usage: %bflac-to-alac -s <source> -o <output>%b\n" "$YELLOW" "$NC"
+  printf "Use %b--help%b for more information\n" "$YELLOW" "$NC"
   exit 1
 fi
 
-if [ ! -d "$SOURCE_DIR" ]; then
-  printf "%bОшибка: исходная папка не найдена: %s%b\n" "$RED" "$SOURCE_DIR" "$NC"
+if [ ! -e "$SOURCE_PATH" ]; then
+  printf "%bError: source path not found: %s%b\n" "$RED" "$SOURCE_PATH" "$NC"
   exit 1
 fi
 
 if ! command -v ffmpeg > /dev/null 2>&1; then
-  printf "%bОшибка: ffmpeg не установлен%b\n" "$RED" "$NC"
-  printf "Установите: %bbrew install ffmpeg%b\n" "$YELLOW" "$NC"
+  printf "%bError: ffmpeg is not installed%b\n" "$RED" "$NC"
+  printf "Install: %bbrew install ffmpeg%b\n" "$YELLOW" "$NC"
   exit 1
 fi
 
-SOURCE_ABS=$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$SOURCE_DIR")
-OUTPUT_ABS=$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$OUTPUT_DIR")
+if [ "$SINGLE_FILE_MODE" = true ]; then
+  if [ ! -f "$SOURCE_PATH" ]; then
+    printf "%bError: source file not found: %s%b\n" "$RED" "$SOURCE_PATH" "$NC"
+    exit 1
+  fi
+
+  if [[ ! "$SOURCE_PATH" =~ \.(flac|FLAC)$ ]]; then
+    printf "%bError: source file must be a FLAC file%b\n" "$RED" "$NC"
+    exit 1
+  fi
+
+  OUTPUT_DIR="$(dirname "$OUTPUT_PATH")"
+  mkdir -p "$OUTPUT_DIR"
+
+  printf "%b===========================================%b\n" "$BLUE" "$NC"
+  printf "%b FLAC -> ALAC Converter%b\n" "$BLUE" "$NC"
+  printf "%b===========================================%b\n" "$BLUE" "$NC"
+  printf "Source file : %b%s%b\n" "$YELLOW" "$SOURCE_PATH" "$NC"
+  printf "Output file : %b%s%b\n" "$YELLOW" "$OUTPUT_PATH" "$NC"
+  printf "%b===========================================%b\n\n" "$BLUE" "$NC"
+
+  printf "Converting: %s\n" "$(basename "$SOURCE_PATH")"
+
+  if ffmpeg \
+    -i "$SOURCE_PATH" \
+    -map_metadata 0 \
+    -map 0:a \
+    -map 0:v? \
+    -c:a alac \
+    -c:v copy \
+    -disposition:v:0 attached_pic \
+    -movflags +faststart \
+    -y \
+    -loglevel error \
+    "$OUTPUT_PATH" \
+    < /dev/null; then
+
+    printf "         %bOK -> %s%b\n" "$GREEN" "$(basename "$OUTPUT_PATH")" "$NC"
+    printf "\n%b===========================================%b\n" "$BLUE" "$NC"
+    printf "%b Success!%b\n" "$GREEN" "$NC"
+    printf "%b===========================================%b\n" "$BLUE" "$NC"
+    printf " Saved to: %b%s%b\n" "$YELLOW" "$OUTPUT_PATH" "$NC"
+    printf "%b===========================================%b\n\n" "$BLUE" "$NC"
+    exit 0
+  else
+    printf "         %bERROR: conversion failed%b\n" "$RED" "$NC"
+    exit 1
+  fi
+fi
+
+SOURCE_ABS=$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$SOURCE_PATH")
+OUTPUT_ABS=$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$OUTPUT_PATH")
 
 mkdir -p "$OUTPUT_ABS"
 
-# --- Поиск всех FLAC файлов ---
 ALL_TMPFILE=$(mktemp)
 find "$SOURCE_ABS" -type f -iname "*.flac" | sort > "$ALL_TMPFILE"
 TOTAL_ALL=$(wc -l < "$ALL_TMPFILE" | tr -d ' ')
 
 if [ "$TOTAL_ALL" -eq 0 ]; then
-  printf "%bFLAC файлы не найдены в: %s%b\n" "$YELLOW" "$SOURCE_DIR" "$NC"
+  printf "%bNo FLAC files found in: %s%b\n" "$YELLOW" "$SOURCE_PATH" "$NC"
   rm -f "$ALL_TMPFILE"
   exit 0
 fi
@@ -126,34 +184,30 @@ done 3< "$ALL_TMPFILE"
 TOTAL_DONE=$(wc -l < "$DONE_TMPFILE" | tr -d ' ')
 TOTAL_PENDING=$(wc -l < "$PENDING_TMPFILE" | tr -d ' ')
 
-# --- Шапка ---
 printf "%b===========================================%b\n" "$BLUE" "$NC"
-printf "%b FLAC -> ALAC Конвертер%b\n" "$BLUE" "$NC"
+printf "%b FLAC -> ALAC Converter%b\n" "$BLUE" "$NC"
 printf "%b===========================================%b\n" "$BLUE" "$NC"
-printf "Источник    : %b%s%b\n" "$YELLOW" "$SOURCE_ABS" "$NC"
-printf "Вывод       : %b%s%b\n" "$YELLOW" "$OUTPUT_ABS" "$NC"
-printf "Всего FLAC  : %b%s%b\n" "$YELLOW" "$TOTAL_ALL" "$NC"
-printf "Уже готовы  : %b%s%b\n" "$GREEN" "$TOTAL_DONE" "$NC"
-printf "К конвертации: %b%s%b\n" "$CYAN" "$TOTAL_PENDING" "$NC"
+printf "Source      : %b%s%b\n" "$YELLOW" "$SOURCE_ABS" "$NC"
+printf "Output      : %b%s%b\n" "$YELLOW" "$OUTPUT_ABS" "$NC"
+printf "Total FLAC  : %b%s%b\n" "$YELLOW" "$TOTAL_ALL" "$NC"
+printf "Already done: %b%s%b\n" "$GREEN" "$TOTAL_DONE" "$NC"
+printf "To convert  : %b%s%b\n" "$CYAN" "$TOTAL_PENDING" "$NC"
 printf "%b===========================================%b\n" "$BLUE" "$NC"
 
-# --- Список уже готовых ---
 if [ "$TOTAL_DONE" -gt 0 ]; then
-  printf "\n%bУже сконвертированы (пропускаем):%b\n" "$GREEN" "$NC"
+  printf "\n%bAlready converted (skipping):%b\n" "$GREEN" "$NC"
   while IFS= read -r f <&3; do
     printf "  ✓ %s\n" "$(basename "$f")"
   done 3< "$DONE_TMPFILE"
 fi
 
-# --- Если всё уже сконвертировано ---
 if [ "$TOTAL_PENDING" -eq 0 ]; then
-  printf "\n%bВсе файлы уже сконвертированы!%b\n" "$GREEN" "$NC"
+  printf "\n%bAll files already converted!%b\n" "$GREEN" "$NC"
   rm -f "$ALL_TMPFILE" "$PENDING_TMPFILE" "$DONE_TMPFILE"
   exit 0
 fi
 
-# --- Список файлов к конвертации ---
-printf "\n%bБудут сконвертированы:%b\n" "$CYAN" "$NC"
+printf "\n%bWill be converted:%b\n" "$CYAN" "$NC"
 while IFS= read -r f <&3; do
   printf "  • %s\n" "$(basename "$f")"
 done 3< "$PENDING_TMPFILE"
@@ -194,10 +248,10 @@ while IFS= read -r INPUT_FILE <&3; do
     "$OUTPUT_FILE" \
     < /dev/null; then
 
-    printf "         %bОК -> %s%b\n" "$GREEN" "$(basename "$OUTPUT_FILE")" "$NC"
+    printf "         %bOK -> %s%b\n" "$GREEN" "$(basename "$OUTPUT_FILE")" "$NC"
     SUCCESS=$((SUCCESS + 1))
   else
-    printf "         %bОШИБКА: %s%b\n" "$RED" "$INPUT_FILE" "$NC"
+    printf "         %bERROR: %s%b\n" "$RED" "$INPUT_FILE" "$NC"
     FAILED_FILES="$FAILED_FILES\n  - $INPUT_FILE"
     FAILED=$((FAILED + 1))
   fi
@@ -206,19 +260,18 @@ done 3< "$PENDING_TMPFILE"
 
 rm -f "$ALL_TMPFILE" "$PENDING_TMPFILE" "$DONE_TMPFILE"
 
-# --- Итоговый отчёт ---
 printf "\n%b===========================================%b\n" "$BLUE" "$NC"
-printf "%b Результат%b\n" "$BLUE" "$NC"
+printf "%b Result%b\n" "$BLUE" "$NC"
 printf "%b===========================================%b\n" "$BLUE" "$NC"
-printf " Пропущено : %b%s%b\n" "$YELLOW" "$TOTAL_DONE" "$NC"
-printf " Успешно   : %b%s%b\n" "$GREEN" "$SUCCESS" "$NC"
-printf " Ошибок    : %b%s%b\n" "$RED" "$FAILED" "$NC"
+printf " Skipped     : %b%s%b\n" "$YELLOW" "$TOTAL_DONE" "$NC"
+printf " Successful  : %b%s%b\n" "$GREEN" "$SUCCESS" "$NC"
+printf " Failed      : %b%s%b\n" "$RED" "$FAILED" "$NC"
 
 if [ "$FAILED" -gt 0 ]; then
-  printf "\n%bФайлы с ошибками:%b\n" "$RED" "$NC"
+  printf "\n%bFiles with errors:%b\n" "$RED" "$NC"
   printf "$FAILED_FILES\n"
 fi
 
 printf "%b===========================================%b\n" "$BLUE" "$NC"
-printf " Сохранено в: %b%s%b\n" "$YELLOW" "$OUTPUT_ABS" "$NC"
+printf " Saved to: %b%s%b\n" "$YELLOW" "$OUTPUT_ABS" "$NC"
 printf "%b===========================================%b\n\n" "$BLUE" "$NC"
