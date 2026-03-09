@@ -1,0 +1,224 @@
+
+#!/bin/bash
+
+VERSION="0.1.0"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+show_help() {
+  cat << EOF
+FLAC to ALAC Converter v${VERSION}
+
+Конвертирует FLAC файлы в ALAC (Apple Lossless) с сохранением метаданных,
+обложек и структуры папок.
+
+ИСПОЛЬЗОВАНИЕ:
+    flac-to-alac -s <source> -o <output>
+    flac-to-alac --input <source> --output <output>
+
+ОПЦИИ:
+    -s, --input <dir>     Исходная папка с FLAC файлами
+    -o, --output <dir>    Выходная папка для ALAC файлов
+    -h, --help            Показать эту справку
+    -v, --version         Показать версию
+
+ПРИМЕРЫ:
+    flac-to-alac -s ~/Music/FLAC -o ~/Music/ALAC
+    flac-to-alac --input ./source --output ./converted
+
+ТРЕБОВАНИЯ:
+    - ffmpeg (brew install ffmpeg)
+    - python3
+EOF
+}
+
+show_version() {
+  printf "flac-to-alac version %s\n" "$VERSION"
+}
+
+SOURCE_DIR=""
+OUTPUT_DIR=""
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -h|--help)
+      show_help
+      exit 0
+      ;;
+    -v|--version)
+      show_version
+      exit 0
+      ;;
+    -s|--input)
+      SOURCE_DIR="$2"
+      shift 2
+      ;;
+    -o|--output)
+      OUTPUT_DIR="$2"
+      shift 2
+      ;;
+    *)
+      printf "%bНеверный аргумент: %s%b\n" "$RED" "$1" "$NC"
+      printf "Используйте %b--help%b для справки\n" "$YELLOW" "$NC"
+      exit 1
+      ;;
+  esac
+done
+
+if [ -z "$SOURCE_DIR" ] || [ -z "$OUTPUT_DIR" ]; then
+  printf "%bОшибка: укажите исходную и выходную папки%b\n" "$RED" "$NC"
+  printf "Использование: %bflac-to-alac -s <source_dir> -o <output_dir>%b\n" "$YELLOW" "$NC"
+  printf "Используйте %b--help%b для справки\n" "$YELLOW" "$NC"
+  exit 1
+fi
+
+if [ ! -d "$SOURCE_DIR" ]; then
+  printf "%bОшибка: исходная папка не найдена: %s%b\n" "$RED" "$SOURCE_DIR" "$NC"
+  exit 1
+fi
+
+if ! command -v ffmpeg > /dev/null 2>&1; then
+  printf "%bОшибка: ffmpeg не установлен%b\n" "$RED" "$NC"
+  printf "Установите: %bbrew install ffmpeg%b\n" "$YELLOW" "$NC"
+  exit 1
+fi
+
+SOURCE_ABS=$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$SOURCE_DIR")
+OUTPUT_ABS=$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$OUTPUT_DIR")
+
+mkdir -p "$OUTPUT_ABS"
+
+# --- Поиск всех FLAC файлов ---
+ALL_TMPFILE=$(mktemp)
+find "$SOURCE_ABS" -type f -iname "*.flac" | sort > "$ALL_TMPFILE"
+TOTAL_ALL=$(wc -l < "$ALL_TMPFILE" | tr -d ' ')
+
+if [ "$TOTAL_ALL" -eq 0 ]; then
+  printf "%bFLAC файлы не найдены в: %s%b\n" "$YELLOW" "$SOURCE_DIR" "$NC"
+  rm -f "$ALL_TMPFILE"
+  exit 0
+fi
+
+# --- Разбиваем на два списка: уже готовые и требующие конвертации ---
+PENDING_TMPFILE=$(mktemp)
+DONE_TMPFILE=$(mktemp)
+
+while IFS= read -r INPUT_FILE <&3; do
+  RELATIVE_PATH=$(python3 -c \
+    "import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))" \
+    "$INPUT_FILE" "$SOURCE_ABS")
+
+  OUTPUT_FILE="$OUTPUT_ABS/${RELATIVE_PATH%.flac}.m4a"
+
+  if [ -f "$OUTPUT_FILE" ]; then
+    printf "%s\n" "$INPUT_FILE" >> "$DONE_TMPFILE"
+  else
+    printf "%s\n" "$INPUT_FILE" >> "$PENDING_TMPFILE"
+  fi
+
+done 3< "$ALL_TMPFILE"
+
+TOTAL_DONE=$(wc -l < "$DONE_TMPFILE" | tr -d ' ')
+TOTAL_PENDING=$(wc -l < "$PENDING_TMPFILE" | tr -d ' ')
+
+# --- Шапка ---
+printf "%b===========================================%b\n" "$BLUE" "$NC"
+printf "%b FLAC -> ALAC Конвертер%b\n" "$BLUE" "$NC"
+printf "%b===========================================%b\n" "$BLUE" "$NC"
+printf "Источник    : %b%s%b\n" "$YELLOW" "$SOURCE_ABS" "$NC"
+printf "Вывод       : %b%s%b\n" "$YELLOW" "$OUTPUT_ABS" "$NC"
+printf "Всего FLAC  : %b%s%b\n" "$YELLOW" "$TOTAL_ALL" "$NC"
+printf "Уже готовы  : %b%s%b\n" "$GREEN" "$TOTAL_DONE" "$NC"
+printf "К конвертации: %b%s%b\n" "$CYAN" "$TOTAL_PENDING" "$NC"
+printf "%b===========================================%b\n" "$BLUE" "$NC"
+
+# --- Список уже готовых ---
+if [ "$TOTAL_DONE" -gt 0 ]; then
+  printf "\n%bУже сконвертированы (пропускаем):%b\n" "$GREEN" "$NC"
+  while IFS= read -r f <&3; do
+    printf "  ✓ %s\n" "$(basename "$f")"
+  done 3< "$DONE_TMPFILE"
+fi
+
+# --- Если всё уже сконвертировано ---
+if [ "$TOTAL_PENDING" -eq 0 ]; then
+  printf "\n%bВсе файлы уже сконвертированы!%b\n" "$GREEN" "$NC"
+  rm -f "$ALL_TMPFILE" "$PENDING_TMPFILE" "$DONE_TMPFILE"
+  exit 0
+fi
+
+# --- Список файлов к конвертации ---
+printf "\n%bБудут сконвертированы:%b\n" "$CYAN" "$NC"
+while IFS= read -r f <&3; do
+  printf "  • %s\n" "$(basename "$f")"
+done 3< "$PENDING_TMPFILE"
+
+printf "\n"
+
+# --- Конвертация ---
+SUCCESS=0
+FAILED=0
+FAILED_FILES=""
+INDEX=0
+
+while IFS= read -r INPUT_FILE <&3; do
+  INDEX=$((INDEX + 1))
+
+  RELATIVE_PATH=$(python3 -c \
+    "import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))" \
+    "$INPUT_FILE" "$SOURCE_ABS")
+
+  OUTPUT_FILE="$OUTPUT_ABS/${RELATIVE_PATH%.flac}.m4a"
+  OUTPUT_SUBDIR="$(dirname "$OUTPUT_FILE")"
+  mkdir -p "$OUTPUT_SUBDIR"
+
+  FILENAME="$(basename "$INPUT_FILE")"
+  printf "[%s/%s] Converting: %s\n" "$INDEX" "$TOTAL_PENDING" "$FILENAME"
+
+  if ffmpeg \
+    -i "$INPUT_FILE" \
+    -map_metadata 0 \
+    -map 0:a \
+    -map 0:v? \
+    -c:a alac \
+    -c:v copy \
+    -disposition:v:0 attached_pic \
+    -movflags +faststart \
+    -y \
+    -loglevel error \
+    "$OUTPUT_FILE" \
+    < /dev/null; then
+
+    printf "         %bОК -> %s%b\n" "$GREEN" "$(basename "$OUTPUT_FILE")" "$NC"
+    SUCCESS=$((SUCCESS + 1))
+  else
+    printf "         %bОШИБКА: %s%b\n" "$RED" "$INPUT_FILE" "$NC"
+    FAILED_FILES="$FAILED_FILES\n  - $INPUT_FILE"
+    FAILED=$((FAILED + 1))
+  fi
+
+done 3< "$PENDING_TMPFILE"
+
+rm -f "$ALL_TMPFILE" "$PENDING_TMPFILE" "$DONE_TMPFILE"
+
+# --- Итоговый отчёт ---
+printf "\n%b===========================================%b\n" "$BLUE" "$NC"
+printf "%b Результат%b\n" "$BLUE" "$NC"
+printf "%b===========================================%b\n" "$BLUE" "$NC"
+printf " Пропущено : %b%s%b\n" "$YELLOW" "$TOTAL_DONE" "$NC"
+printf " Успешно   : %b%s%b\n" "$GREEN" "$SUCCESS" "$NC"
+printf " Ошибок    : %b%s%b\n" "$RED" "$FAILED" "$NC"
+
+if [ "$FAILED" -gt 0 ]; then
+  printf "\n%bФайлы с ошибками:%b\n" "$RED" "$NC"
+  printf "$FAILED_FILES\n"
+fi
+
+printf "%b===========================================%b\n" "$BLUE" "$NC"
+printf " Сохранено в: %b%s%b\n" "$YELLOW" "$OUTPUT_ABS" "$NC"
+printf "%b===========================================%b\n\n" "$BLUE" "$NC"
